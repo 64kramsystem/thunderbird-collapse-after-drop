@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "Collapse After Drop",
+  "description": "Restore the folder pane's expansion state after dragging and dropping messages or folders.",
+  "version": "1.0.0",
+  "author": "Saverio",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "{6f89fbf6-81ec-4d88-8e1f-e5e84de83c27}",
+      "strict_min_version": "140.0",
+      "strict_max_version": "140.*"
+    }
+  },
+  "experiment_apis": {
+    "collapseAfterDrop": {
+      "schema": "api/collapseAfterDrop/schema.json",
+      "parent": {
+        "scopes": ["addon_parent"],
+        "paths": [["collapseAfterDrop"]],
+        "script": "api/collapseAfterDrop/implementation.js",
+        "events": ["startup"]
+      }
+    }
+  }
+}
