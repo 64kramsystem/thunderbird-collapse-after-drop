@@ -98,6 +98,7 @@ const MESSENGER_URL = "chrome://messenger/content/messenger.xhtml";
 var collapseAfterDrop = class extends ExtensionCommon.ExtensionAPI {
   onStartup() {
     const attachedPanes = new Map();
+    const monitoredBrowsers = new Map();
     const monitoredWindows = new Set();
     const pendingPanes = new WeakSet();
     const pendingTransfers = [];
@@ -115,6 +116,24 @@ var collapseAfterDrop = class extends ExtensionCommon.ExtensionAPI {
           pendingTransfers.splice(i, 1);
         }
       }
+    };
+
+    const stopMonitoringBrowser = browser => {
+      const listener = monitoredBrowsers.get(browser);
+      if (!listener) {
+        return;
+      }
+      browser.removeEventListener("load", listener, true);
+      monitoredBrowsers.delete(browser);
+    };
+
+    const detachTab = tab => {
+      const browser = tab.chromeBrowser;
+      if (!browser) {
+        return;
+      }
+      stopMonitoringBrowser(browser);
+      detachPane(browser.contentWindow);
     };
 
     const attachPane = about3Pane => {
@@ -148,7 +167,19 @@ var collapseAfterDrop = class extends ExtensionCommon.ExtensionAPI {
     };
 
     const attachTab = tab => {
-      const about3Pane = tab.chromeBrowser?.contentWindow;
+      if (disposed || tab.closed) {
+        return;
+      }
+      const browser = tab.chromeBrowser;
+      if (!browser) {
+        return;
+      }
+      if (!monitoredBrowsers.has(browser)) {
+        const listener = () => attachTab(tab);
+        browser.addEventListener("load", listener, true);
+        monitoredBrowsers.set(browser, listener);
+      }
+      const about3Pane = browser.contentWindow;
       if (about3Pane?.location.href.startsWith("about:3pane")) {
         attachPane(about3Pane);
       }
@@ -157,8 +188,16 @@ var collapseAfterDrop = class extends ExtensionCommon.ExtensionAPI {
     const tabMonitor = {
       monitorName: LISTENER_ID,
       onTabTitleChanged() {},
+      onTabClosing: detachTab,
       onTabOpened: attachTab,
       onTabSwitched: attachTab,
+    };
+
+    const uninitWindow = win => {
+      for (const tab of win.gTabmail.tabInfo) {
+        detachTab(tab);
+      }
+      monitoredWindows.delete(win);
     };
 
     const initWindow = win => {
@@ -190,8 +229,14 @@ var collapseAfterDrop = class extends ExtensionCommon.ExtensionAPI {
       MailServices.mfn.removeListener(folderListener);
       for (const win of monitoredWindows) {
         win.gTabmail.unregisterTabMonitor(tabMonitor);
+        for (const tab of win.gTabmail.tabInfo) {
+          detachTab(tab);
+        }
       }
       monitoredWindows.clear();
+      for (const browser of [...monitoredBrowsers.keys()]) {
+        stopMonitoringBrowser(browser);
+      }
       for (const about3Pane of [...attachedPanes.keys()]) {
         detachPane(about3Pane);
       }
@@ -206,7 +251,7 @@ var collapseAfterDrop = class extends ExtensionCommon.ExtensionAPI {
     ExtensionSupport.registerWindowListener(LISTENER_ID, {
       chromeURLs: [MESSENGER_URL],
       onLoadWindow: initWindow,
-      onUnloadWindow: win => monitoredWindows.delete(win),
+      onUnloadWindow: uninitWindow,
     });
   }
 

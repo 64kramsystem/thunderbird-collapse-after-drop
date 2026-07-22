@@ -82,6 +82,10 @@ function createEventTarget() {
   };
 }
 
+function createBrowser(contentWindow) {
+  return Object.assign(createEventTarget(), { contentWindow });
+}
+
 test("the Experiment owns its hooks from startup without a background context", async () => {
   const sandbox = await loadExperiment();
   const experiment = new sandbox.collapseAfterDrop();
@@ -427,7 +431,8 @@ test("the Experiment attaches to three-pane tabs and removes every hook", async 
     folderTree,
     folderPane: { _autoExpandedRows: [] },
   });
-  const tab = { chromeBrowser: { contentWindow: about3Pane } };
+  const browser = createBrowser(about3Pane);
+  const tab = { chromeBrowser: browser };
   const tabmail = {
     tabInfo: [tab],
     monitor: null,
@@ -462,6 +467,7 @@ test("the Experiment attaches to three-pane tabs and removes every hook", async 
   experiment.onShutdown(false);
 
   assert.equal(tabmail.monitor, null);
+  assert.equal(browser.listeners.length, 0);
   assert.equal(folderTree.listeners.length, 0);
   assert.equal(sandbox.fakeExtensionSupport.listeners.size, 0);
   assert.equal(sandbox.fakeMailServices.mfn.listener, null);
@@ -486,9 +492,8 @@ test("a newly opened three-pane tab attaches after it finishes loading", async (
     document: { readyState: "loading" },
     location: { href: "about:3pane" },
   });
-  tabmail.monitor.onTabOpened({
-    chromeBrowser: { contentWindow: about3Pane },
-  });
+  const browser = createBrowser(about3Pane);
+  tabmail.monitor.onTabOpened({ chromeBrowser: browser });
 
   const loadListener = about3Pane.listeners.find(entry => entry.type === "load");
   assert.equal(typeof loadListener.listener, "function");
@@ -502,11 +507,93 @@ test("a newly opened three-pane tab attaches after it finishes loading", async (
   experiment.onShutdown(false);
 });
 
+test("a cold-start tab attaches when its browser reaches about:3pane", async () => {
+  const sandbox = await loadExperiment();
+  const browser = createBrowser({ location: { href: "about:blank" } });
+  const tab = { chromeBrowser: browser };
+  const tabmail = {
+    tabInfo: [tab],
+    registerTabMonitor(monitor) {
+      this.monitor = monitor;
+    },
+    unregisterTabMonitor() {},
+  };
+  const experiment = new sandbox.collapseAfterDrop();
+  experiment.onStartup();
+  sandbox.fakeExtensionSupport.listeners
+    .get(LISTENER_ID)
+    .onLoadWindow({ gTabmail: tabmail });
+
+  assert.equal(browser.listeners.length, 1);
+  assert.equal(browser.listeners[0].type, "load");
+  assert.equal(browser.listeners[0].options, true);
+
+  browser.listeners[0].listener();
+  assert.equal(browser.listeners.length, 1);
+
+  const firstFolderTree = createEventTarget();
+  const firstPane = Object.assign(createEventTarget(), {
+    document: { readyState: "complete" },
+    location: { href: "about:3pane" },
+    folderTree: firstFolderTree,
+    folderPane: { _autoExpandedRows: [] },
+  });
+  browser.contentWindow = firstPane;
+  browser.listeners[0].listener();
+
+  assert.equal(firstFolderTree.listeners.length, 1);
+  browser.listeners[0].listener();
+  assert.equal(firstFolderTree.listeners.length, 1);
+
+  firstPane.listeners.find(entry => entry.type === "unload").listener();
+  const secondFolderTree = createEventTarget();
+  browser.contentWindow = Object.assign(createEventTarget(), {
+    document: { readyState: "complete" },
+    location: { href: "about:3pane" },
+    folderTree: secondFolderTree,
+    folderPane: { _autoExpandedRows: [] },
+  });
+  browser.listeners[0].listener();
+
+  assert.equal(firstFolderTree.listeners.length, 0);
+  assert.equal(secondFolderTree.listeners.length, 1);
+
+  experiment.onShutdown(false);
+  assert.equal(browser.listeners.length, 0);
+  assert.equal(secondFolderTree.listeners.length, 0);
+});
+
+test("closing a tab removes its pending browser listener", async () => {
+  const sandbox = await loadExperiment();
+  const browser = createBrowser({ location: { href: "about:blank" } });
+  const tab = { chromeBrowser: browser };
+  const tabmail = {
+    tabInfo: [],
+    registerTabMonitor(monitor) {
+      this.monitor = monitor;
+    },
+    unregisterTabMonitor() {},
+  };
+  const experiment = new sandbox.collapseAfterDrop();
+  experiment.onStartup();
+  sandbox.fakeExtensionSupport.listeners
+    .get(LISTENER_ID)
+    .onLoadWindow({ gTabmail: tabmail });
+
+  tabmail.monitor.onTabOpened(tab);
+  assert.equal(browser.listeners.length, 1);
+  tabmail.monitor.onTabClosing(tab);
+  assert.equal(browser.listeners.length, 0);
+
+  experiment.onShutdown(false);
+});
+
 test("a closed mail window is not touched during later cleanup", async () => {
   const sandbox = await loadExperiment();
   let unregisterCalls = 0;
+  const browser = createBrowser({ location: { href: "about:blank" } });
   const tabmail = {
-    tabInfo: [],
+    tabInfo: [{ chromeBrowser: browser }],
     registerTabMonitor() {},
     unregisterTabMonitor() {
       unregisterCalls++;
@@ -520,7 +607,9 @@ test("a closed mail window is not touched during later cleanup", async () => {
   );
   windowListener.onLoadWindow(win);
 
+  assert.equal(browser.listeners.length, 1);
   windowListener.onUnloadWindow(win);
+  assert.equal(browser.listeners.length, 0);
   experiment.onShutdown(false);
 
   assert.equal(unregisterCalls, 0);
