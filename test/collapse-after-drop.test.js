@@ -116,6 +116,38 @@ test("restoreRows collapses every row recorded by Thunderbird", async () => {
   assert.deepEqual(collapsed, [first, second]);
 });
 
+test("restoreRows continues when a recorded row can no longer be collapsed", async () => {
+  const sandbox = await loadExperiment();
+  const stale = { name: "stale" };
+  const current = { name: "current" };
+  const collapsed = [];
+  const records = [];
+  const diagnostics = {
+    log(type, details) {
+      records.push({ type, ...details });
+    },
+  };
+  const folderTree = {
+    collapseRow(row) {
+      if (row === stale) {
+        throw new Error("stale row");
+      }
+      collapsed.push(row);
+    },
+  };
+
+  sandbox.restoreRows(folderTree, [stale, current], diagnostics, {
+    reason: "test",
+  });
+
+  assert.deepEqual(collapsed, [current]);
+  assert.equal(
+    records.some(record => record.type === "restore-row-error"),
+    true
+  );
+  assert.equal(records.at(-1).type, "restore-finish");
+});
+
 test("a message drop restores all auto-expanded rows after the native handler", async () => {
   const sandbox = await loadExperiment();
   const rows = [{ name: "first" }, { name: "second" }];
@@ -349,6 +381,48 @@ test("unrelated folder completion notifications are ignored", async () => {
   assert.equal(timers.length, 0);
 });
 
+test("completion diagnostics preserve URI and object mismatch evidence", async () => {
+  const sandbox = await loadExperiment();
+  const records = [];
+  const diagnostics = {
+    log(type, details) {
+      records.push({ type, ...details });
+    },
+  };
+  const pendingTransfers = [
+    {
+      about3Pane: {},
+      createdAt: Date.now(),
+      destinationFolder: { URI: "folder://destination" },
+      destinationURIAtDrop: "folder://destination",
+      dropId: "drop-1",
+      move: true,
+      rows: [],
+      sourceFolder: { URI: "folder://source-after-drop" },
+      sourceURIAtDrop: "folder://source-at-drop",
+      transferId: "transfer-1",
+    },
+  ];
+
+  sandbox.handleFolderMoveCopyCompleted(
+    pendingTransfers,
+    true,
+    { URI: "folder://source-at-drop" },
+    { URI: "folder://destination" },
+    diagnostics
+  );
+
+  assert.equal(pendingTransfers.length, 1);
+  const record = records.find(
+    candidate => candidate.type === "folder-transfer-completed"
+  );
+  assert.equal(record.matchedTransferIds.length, 0);
+  assert.equal(record.comparisons[0].sourceObjectMatches, false);
+  assert.equal(record.comparisons[0].sourceURIMatches, false);
+  assert.equal(record.comparisons[0].sourceURIAtDropMatches, true);
+  assert.equal(record.comparisons[0].destinationURIMatches, true);
+});
+
 test("one completion clears every matching pending restoration", async () => {
   const sandbox = await loadExperiment();
   const source = { URI: "folder://source" };
@@ -453,12 +527,19 @@ test("the Experiment attaches to three-pane tabs and removes every hook", async 
   windowListener.onLoadWindow(window);
 
   assert.equal(tabmail.monitor.monitorName, LISTENER_ID);
-  assert.equal(folderTree.listeners.length, 1);
-  assert.deepEqual(folderTree.listeners[0], {
-    type: "drop",
-    listener: folderTree.listeners[0].listener,
-    options: true,
-  });
+  assert.deepEqual(
+    folderTree.listeners.map(({ type, options }) => ({ type, options })),
+    [
+      { type: "drop", options: true },
+      { type: "dragstart", options: true },
+      { type: "dragstart", options: undefined },
+      { type: "dragenter", options: true },
+      { type: "dragover", options: true },
+      { type: "dragleave", options: true },
+      { type: "drop", options: undefined },
+      { type: "dragend", options: true },
+    ]
+  );
   assert.equal(
     typeof sandbox.fakeMailServices.mfn.listener.folderMoveCopyCompleted,
     "function"
@@ -541,9 +622,9 @@ test("a cold-start tab attaches when its browser reaches about:3pane", async () 
   browser.contentWindow = firstPane;
   browser.listeners[0].listener();
 
-  assert.equal(firstFolderTree.listeners.length, 1);
+  assert.equal(firstFolderTree.listeners.length, 8);
   browser.listeners[0].listener();
-  assert.equal(firstFolderTree.listeners.length, 1);
+  assert.equal(firstFolderTree.listeners.length, 8);
 
   firstPane.listeners.find(entry => entry.type === "unload").listener();
   const secondFolderTree = createEventTarget();
@@ -556,7 +637,7 @@ test("a cold-start tab attaches when its browser reaches about:3pane", async () 
   browser.listeners[0].listener();
 
   assert.equal(firstFolderTree.listeners.length, 0);
-  assert.equal(secondFolderTree.listeners.length, 1);
+  assert.equal(secondFolderTree.listeners.length, 8);
 
   experiment.onShutdown(false);
   assert.equal(browser.listeners.length, 0);

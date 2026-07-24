@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import test from "node:test";
 
-const xpi = "dist/thunderbird-collapse-after-drop-1.0.0.xpi";
+const xpi = "dist/thunderbird-collapse-after-drop-1.0.1.xpi";
 
 test("package contains only the add-on runtime files", () => {
   execFileSync(process.execPath, ["scripts/package.mjs"], { stdio: "pipe" });

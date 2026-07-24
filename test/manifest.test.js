@@ -9,7 +9,7 @@ test("manifest targets Thunderbird 140 without stable API permissions", async ()
 
   assert.equal(manifest.manifest_version, 3);
   assert.equal(manifest.name, "Collapse After Drop");
-  assert.equal(manifest.version, "1.0.0");
+  assert.equal(manifest.version, "1.0.1");
   assert.equal(
     manifest.browser_specific_settings.gecko.strict_min_version,
     "140.0"
